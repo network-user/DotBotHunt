@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from honeybot.util import utcnow
+from honeybot.util import readable_text, utcnow
 
 log = logging.getLogger("honeybot")
 
@@ -98,6 +98,22 @@ CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
 
 
 _PROTOS = {"ssh", "http", "telnet", "ftp", "smtp", "redis"}
+
+
+def _readable_command(value: object) -> bool:
+    """Сводка отчёта показывает команды, а не бинарный канал SSH."""
+    return readable_text(value)
+
+
+def _text_rows(rows, limit: int, key: str = "command") -> list[dict]:
+    kept: list[dict] = []
+    for row in rows:
+        if not readable_text(row[key]):
+            continue
+        kept.append(dict(row))
+        if len(kept) >= limit:
+            break
+    return kept
 
 
 def _clip(text: object, limit: int = 240) -> str:
@@ -778,7 +794,7 @@ class Store:
             {user_where}
             GROUP BY a.username
             ORDER BY n DESC
-            LIMIT 10
+            LIMIT 40
             """,
             user_params,
         ).fetchall()
@@ -810,7 +826,7 @@ class Store:
             {command_where}
             GROUP BY c.normalized
             ORDER BY n DESC
-            LIMIT 10
+            LIMIT 200
             """,
             command_params,
         ).fetchall()
@@ -892,7 +908,7 @@ class Store:
             {plain_where}
             GROUP BY c.normalized
             ORDER BY n DESC
-            LIMIT 10
+            LIMIT 200
             """,
             plain_params,
         ).fetchall()
@@ -924,11 +940,11 @@ class Store:
             "top_cities": [dict(row) for row in cities],
             "top_orgs": [dict(row) for row in orgs],
             "top_ports": [dict(row) for row in ports],
-            "top_usernames": [dict(row) for row in users],
+            "top_usernames": _text_rows(users, 10, "username"),
             "top_intents": [dict(row) for row in intents],
-            "top_commands": [dict(row) for row in commands],
+            "top_commands": _text_rows(commands, 10),
             "top_paths": [dict(row) for row in paths],
-            "top_unclassified": [dict(row) for row in unclassified],
+            "top_unclassified": _text_rows(unclassified, 10),
             "recent": [dict(row) for row in recent],
             "recent_events": [dict(row) for row in events],
             "db_bytes": self._size_bytes(),
@@ -1026,7 +1042,9 @@ class Store:
             f"""
             SELECT s.id, s.started_at, s.ended_at, s.ip, s.proto, s.dst_port,
                    s.primary_intent, s.summary, s.username, s.auth_result, s.command_count,
+                   s.bytes_in, s.bytes_out, s.client_banner,
                    COALESCE(i.country, '') AS country,
+                   COALESCE(i.city, '') AS city,
                    COALESCE(i.org, '') AS org,
                    COALESCE(i.spamhaus, '') AS spamhaus,
                    i.abuse_score AS abuse_score
@@ -1040,7 +1058,7 @@ class Store:
         ).fetchall()
         notable_ids = [row["id"] for row in notable_rows]
         # Тело HTTP и секрет входа не берём: отчёт можно переслать, пароль остаётся в панели.
-        command_lines = self._grouped_lines(notable_ids, "commands", "raw", 8)
+        command_lines = self._grouped_lines(notable_ids, "commands", "raw", 40)
         http_lines = self._grouped_lines(
             notable_ids,
             "http_requests",
@@ -1051,14 +1069,18 @@ class Store:
         notable = []
         for row in notable_rows:
             item = dict(row)
-            item["commands"] = command_lines.get(row["id"], [])
+            item["commands"] = [
+                line for line in command_lines.get(row["id"], []) if _readable_command(line)
+            ][:8]
             item["http"] = http_lines.get(row["id"], [])
             notable.append(item)
         session_rows = self._conn.execute(
             f"""
             SELECT s.id, s.started_at, s.ended_at, s.ip, s.proto, s.dst_port,
                    s.primary_intent, s.summary, s.username, s.auth_result, s.command_count,
+                   s.bytes_in, s.bytes_out, s.client_banner,
                    COALESCE(i.country, '') AS country,
+                   COALESCE(i.city, '') AS city,
                    COALESCE(i.org, '') AS org,
                    COALESCE(i.asn, '') AS asn,
                    COALESCE(i.spamhaus, '') AS spamhaus,
@@ -1110,6 +1132,55 @@ class Store:
         data["session_rows"] = rows
         data["session_rows_capped"] = int(data["sessions"]) > len(rows)
         data["events"] = [dict(row) for row in events]
+        open_where, open_params = self._where(since, intent, ["s.ended_at IS NULL"])
+        opened = self._conn.execute(
+            f"SELECT COUNT(*) AS n FROM sessions s{open_where}",
+            open_params,
+        ).fetchone()
+        data["open_sessions"] = int(opened["n"] or 0)
+        banner_where, banner_params = self._where(
+            since,
+            intent,
+            ["s.client_banner IS NOT NULL", "s.client_banner != ''"],
+        )
+        banners = self._conn.execute(
+            f"""
+            SELECT s.client_banner AS banner, COUNT(*) AS n
+            FROM sessions s
+            {banner_where}
+            GROUP BY s.client_banner
+            ORDER BY n DESC
+            LIMIT 40
+            """,
+            banner_params,
+        ).fetchall()
+        data["top_banners"] = _text_rows(banners, 8, "banner")
+        methods = self._conn.execute(
+            f"""
+            SELECT COALESCE(NULLIF(a.method, ''), '-') AS method, COUNT(*) AS n
+            FROM auth_attempts a
+            JOIN sessions s ON s.id = a.session_id
+            {where}
+            GROUP BY method
+            ORDER BY n DESC
+            LIMIT 8
+            """,
+            params,
+        ).fetchall()
+        data["top_auth_methods"] = [dict(row) for row in methods]
+        statuses = self._conn.execute(
+            f"""
+            SELECT COALESCE(h.status_sent, 0) AS status, COUNT(*) AS n
+            FROM http_requests h
+            JOIN sessions s ON s.id = h.session_id
+            {where}
+            GROUP BY status
+            ORDER BY n DESC
+            LIMIT 8
+            """,
+            params,
+        ).fetchall()
+        data["top_statuses"] = [dict(row) for row in statuses]
 
     def _grouped_lines(
         self,
@@ -1233,7 +1304,7 @@ class Store:
             {user_where}
             GROUP BY a.username
             ORDER BY n DESC
-            LIMIT 12
+            LIMIT 40
             """,
             user_params,
         ).fetchall()
@@ -1257,7 +1328,7 @@ class Store:
             {where + " AND c.normalized IS NOT NULL AND c.normalized != ''" if where else " WHERE c.normalized IS NOT NULL AND c.normalized != ''"}
             GROUP BY c.normalized
             ORDER BY n DESC
-            LIMIT 15
+            LIMIT 200
             """,
             params,
         ).fetchall()
@@ -1413,7 +1484,7 @@ class Store:
                 {plain_sql}
                 GROUP BY c.normalized
                 ORDER BY n DESC
-                LIMIT 15
+                LIMIT 200
                 """,
                 plain_params,
             ).fetchall()
@@ -1429,11 +1500,11 @@ class Store:
             "top_cities": [dict(row) for row in cities],
             "top_orgs": [dict(row) for row in orgs],
             "top_ports": [dict(row) for row in ports],
-            "top_usernames": [dict(row) for row in users],
+            "top_usernames": _text_rows(users, 12, "username"),
             "top_intents": [dict(row) for row in intents],
-            "top_commands": [dict(row) for row in commands],
+            "top_commands": _text_rows(commands, 15),
             "top_paths": [dict(row) for row in paths],
-            "top_unclassified": [dict(row) for row in unclassified],
+            "top_unclassified": _text_rows(unclassified, 15),
             "recent": [dict(row) for row in recent],
             "recent_events": [dict(row) for row in events],
             "log_commands": [dict(row) for row in log_commands],

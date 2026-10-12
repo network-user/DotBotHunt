@@ -82,6 +82,71 @@ async def test_report_files_keep_attacks_and_drop_secrets(tmp_path):
     assert payload["sessions_truncated"] is False
     assert "curl" in markdown
     assert "^[" in markdown
+    assert "SSH-2.0-scanner" in html
+    assert "пароль (password)" in html
+    assert "404" in html
+    assert "40 Б" in html
+    assert "не исполнялась" in html
+    assert payload["summary"]["open_sessions"] == 0
+    assert payload["top_banners"][0]["banner"] == "SSH-2.0-scanner"
+    assert payload["top_statuses"][0]["status"] == 404
+
+
+def test_report_hides_binary_fragments():
+    junk_user = "root\x04\ufffd"
+    junk_cmd = "id\x04" + "\ufffd" * 20
+    stats = {
+        "sessions": 1,
+        "unique_ips": 1,
+        "spamhaus_listed": 0,
+        "top_usernames": [{"username": junk_user, "n": 3}, {"username": "root", "n": 1}],
+        "top_commands": [{"command": junk_cmd, "n": 2}, {"command": "uname", "n": 1}],
+        "top_paths": [{"path": "/.env", "n": 1}],
+        "top_banners": [
+            {"banner": junk_cmd, "n": 4},
+            {"banner": "SSH-2.0-OpenSSH_8.0", "n": 1},
+        ],
+        "top_auth_methods": [{"method": "password", "n": 1}],
+        "top_statuses": [{"status": 404, "n": 2}],
+        "session_rows": [
+            {
+                "id": "abc",
+                "started_at": "t",
+                "ip": "203.0.113.9",
+                "proto": "ssh",
+                "dst_port": 22,
+                "username": junk_user,
+                "summary": "Клиент прислал команду скачивания в оболочку.",
+                "client_banner": "SSH-2.0-OpenSSH_8.0",
+                "bytes_in": 40,
+                "bytes_out": 10,
+                "command_count": 1,
+                "primary_intent": "banner_grab",
+            }
+        ],
+    }
+    html = render_html(stats)
+    markdown = render_markdown(stats)
+    csv_text = render_csv(stats)
+    payload = json.loads(report_json(stats))
+    for text in (html, markdown, csv_text, report_json(stats)):
+        assert "\x04" not in text
+        assert "\ufffd" not in text
+        assert junk_user not in text
+        assert junk_cmd not in text
+    assert "неразборчиво" in html
+    assert "root" in html
+    assert "uname" in html
+    assert "SSH-2.0-OpenSSH_8.0" in html
+    assert "пароль (password)" in html
+    assert "<td>404</td>" in html
+    assert "40 Б" in html
+    assert "#0b0b0e" in html
+    assert "color-scheme: dark" in html
+    assert payload["top_commands"] == [{"command": "uname", "n": 1}]
+    assert payload["top_usernames"] == [{"username": "root", "n": 1}]
+    assert payload["sessions"][0]["username"] == "неразборчиво"
+    assert payload["sessions"][0]["banner"] == "SSH-2.0-OpenSSH_8.0"
 
 
 def test_csv_quotes_formula_cells():

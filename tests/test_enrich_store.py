@@ -204,6 +204,25 @@ async def test_stats_omit_secrets_session_keeps_them(tmp_path):
         assert mode == 0o600
 
 
+async def test_report_command_tables_skip_binary(tmp_path):
+    store = Store(tmp_path / "t.db", 8)
+    await store.start()
+    try:
+        assert await store.open_session("bin1", "203.0.113.8", 40001, 22, "ssh")
+        junk = "quit" + "\ufffd" + "\u4e00" * 40
+        await store.add_command("bin1", "quit", "shell", normalize("quit"), 0)
+        await store.add_command("bin1", junk, "shell", normalize(junk), 0)
+        await store.finish("bin1", "unclassified", "шум", {}, {}, bytes_in=1, bytes_out=1, banner="")
+        stats = await store.stats()
+        commands = [row["command"] for row in stats["top_commands"]]
+        plain = [row["command"] for row in stats["top_unclassified"]]
+        assert commands == ["quit"]
+        assert plain == ["quit"]
+        assert "\ufffd" not in format_stats(stats)
+    finally:
+        await store.stop()
+
+
 def test_reports_neutralize_terminal_controls():
     stats = {
         "sessions": 1,

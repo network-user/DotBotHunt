@@ -6,6 +6,8 @@ import json
 from datetime import datetime, timezone
 from html import escape
 
+from honeybot.util import readable_text
+
 
 def spamhaus_label(value: str) -> str:
     return {
@@ -94,7 +96,10 @@ def format_stats(stats: dict) -> str:
     lines.append("")
     lines.append("Имена:")
     lines.extend(
-        _rows(stats["top_usernames"], lambda row: f"  {_plain(row['username'])}  {row['n']}")
+        _rows(
+            _readable_rows(stats["top_usernames"], "username"),
+            lambda row: f"  {_plain(row['username'])}  {row['n']}",
+        )
     )
     lines.append("")
     lines.append("Метки:")
@@ -102,16 +107,24 @@ def format_stats(stats: dict) -> str:
     lines.append("")
     lines.append("Команды:")
     lines.extend(
-        _rows(stats["top_commands"], lambda row: f"  {_plain(row['command'])}  {row['n']}")
+        _rows(
+            _readable_rows(stats["top_commands"], "command"),
+            lambda row: f"  {_plain(row['command'])}  {row['n']}",
+        )
     )
     lines.append("")
     lines.append("HTTP-пути:")
-    lines.extend(_rows(stats["top_paths"], lambda row: f"  {_plain(row['path'])}  {row['n']}"))
+    lines.extend(
+        _rows(
+            _readable_rows(stats["top_paths"], "path"),
+            lambda row: f"  {_plain(row['path'])}  {row['n']}",
+        )
+    )
     lines.append("")
     lines.append("Неразобранные команды:")
     lines.extend(
         _rows(
-            stats.get("top_unclassified") or [],
+            _readable_rows(stats.get("top_unclassified"), "command"),
             lambda row: f"  {_plain(row['command'])}  {row['n']}",
         )
     )
@@ -259,102 +272,170 @@ _AUTH_RU = {
     "fail": "отклонён",
 }
 
+_METHOD_RU = {
+    "password": "пароль",
+    "publickey": "ключ",
+    "keyboard-interactive": "интерактив",
+    "none": "без метода",
+}
+
 _HOT = {"fetch_and_run", "reverse_shell", "miner"}
 _WARM = {"webshell", "persistence", "abuse_verb"}
 
 _REPORT_CSS = """
 :root {
-  --ink: #1a1916;
-  --muted: #5e584e;
-  --line: #e3dcd0;
-  --paper: #f6f3ec;
-  --card: #fffdf9;
-  --accent: #1e4d3a;
-  --hot: #8d2f2a;
-  --warm: #8a5a12;
+  color-scheme: dark;
+  --canvas: #0b0b0e;
+  --group: #1c1c1e;
+  --raised: #2c2c2e;
+  --ink: #f5f5f7;
+  --muted: rgba(235, 235, 245, 0.62);
+  --quiet: rgba(235, 235, 245, 0.4);
+  --line: rgba(255, 255, 255, 0.1);
+  --hot: #e07a7a;
+  --warm: #e2b15a;
+  --hot-bg: rgba(224, 122, 122, 0.16);
+  --warm-bg: rgba(226, 177, 90, 0.16);
 }
 * { box-sizing: border-box; }
 body {
   margin: 0;
-  background: var(--paper);
   color: var(--ink);
-  font: 15px/1.5 "Segoe UI", "Helvetica Neue", sans-serif;
+  background-color: var(--canvas);
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 28px 28px;
+  font: 15px/1.45 -apple-system, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
-.sheet { max-width: 980px; margin: 0 auto; padding: 2.4rem 1.4rem 4rem; }
+.sheet { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
 .brand {
   margin: 0;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  font-size: 0.72rem;
+  font-size: 12px;
   color: var(--muted);
 }
-h1 { font-size: 2rem; line-height: 1.15; margin: 0.25rem 0 0.4rem; font-weight: 560; }
-h2 { font-size: 1.08rem; margin: 2rem 0 0.55rem; }
-h3 { font-size: 0.95rem; margin: 0 0 0.35rem; }
-a { color: var(--accent); }
+h1 { font-size: 28px; line-height: 1.15; margin: 6px 0 8px; font-weight: 600; letter-spacing: -0.02em; }
+h2 { font-size: 17px; margin: 0 0 10px; font-weight: 600; }
+h3 { font-size: 13px; margin: 16px 0 8px; font-weight: 600; color: var(--muted); }
+a { color: var(--ink); }
 .meta, .empty, footer { color: var(--muted); }
-.lead { font-size: 1.02rem; max-width: 42rem; }
-.toc { margin: 0.8rem 0 0; padding: 0; }
-.toc a { margin-right: 0.9rem; white-space: nowrap; }
+.lead { font-size: 16px; max-width: 46rem; }
+.toc { margin: 12px 0 0; padding: 0; }
+.toc a {
+  display: inline-block;
+  margin: 0 8px 8px 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  text-decoration: none;
+  font-size: 13px;
+}
 .kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 0.65rem;
-  margin-top: 1.2rem;
+  gap: 10px;
+  margin-top: 18px;
 }
-.kpi { background: var(--card); border: 1px solid var(--line); padding: 0.75rem 0.85rem; }
+.kpi {
+  background: var(--group);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
 .kpi b {
   display: block;
-  font-size: 1.4rem;
-  font-weight: 560;
+  font-size: 22px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.kpi span { color: var(--muted); font-size: 0.78rem; }
-.split { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem; }
+.kpi span { color: var(--muted); font-size: 12px; }
+section {
+  background: var(--group);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px 16px 12px;
+  margin-top: 14px;
+}
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .bar {
   display: grid;
-  grid-template-columns: minmax(8rem, 14rem) 1fr 3.2rem;
-  gap: 0.55rem;
+  grid-template-columns: minmax(9rem, 18rem) 1fr auto;
+  gap: 8px;
   align-items: center;
-  margin: 0.22rem 0;
+  margin: 6px 0;
 }
-.bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.track { background: #efeae2; height: 0.5rem; }
-.fill { display: block; height: 100%; background: var(--accent); }
+.bar-label { overflow-wrap: anywhere; }
+.track { background: rgba(255, 255, 255, 0.08); height: 6px; border-radius: 999px; overflow: hidden; }
+.fill { display: block; height: 100%; background: var(--ink); border-radius: 999px; }
 .fill.hot { background: var(--hot); }
 .fill.warm { background: var(--warm); }
-.bar-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-table { width: 100%; border-collapse: collapse; background: var(--card); margin: 0.3rem 0 0.6rem; }
-th, td { border-bottom: 1px solid var(--line); padding: 0.38rem 0.5rem; text-align: left; vertical-align: top; }
+.bar-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 2rem; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
+th, td {
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
 th {
-  font-size: 0.72rem;
+  font-size: 12px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--quiet);
   font-weight: 600;
 }
-code, pre { font-family: ui-monospace, Consolas, monospace; }
+code, pre { font-family: "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace; }
 pre {
-  margin: 0.15rem 0;
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: var(--canvas);
+  border-radius: 10px;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
-.attack { background: var(--card); border: 1px solid var(--line); padding: 0.85rem 1rem; margin: 0.65rem 0; }
-.attack header { display: flex; gap: 0.7rem; align-items: baseline; flex-wrap: wrap; }
-.tag { font-size: 0.75rem; border: 1px solid currentColor; padding: 0.02rem 0.4rem; }
-.attack-hot .tag { color: var(--hot); }
-.attack-warm .tag { color: var(--warm); }
-footer { margin-top: 2.4rem; border-top: 1px solid var(--line); padding-top: 0.8rem; font-size: 0.88rem; }
+.attack {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+.attack header { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.tag {
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.attack-hot { box-shadow: inset 3px 0 0 var(--hot); }
+.attack-hot .tag { color: var(--hot); background: var(--hot-bg); }
+.attack-warm { box-shadow: inset 3px 0 0 var(--warm); }
+.attack-warm .tag { color: var(--warm); background: var(--warm-bg); }
+footer {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  font-size: 13px;
+}
 @media (max-width: 720px) {
   .split, .bar { grid-template-columns: 1fr; }
-  .sheet { padding: 1.3rem 0.9rem 3rem; }
+  .sheet { padding: 20px 12px 40px; }
 }
 @media print {
-  body { background: white; }
+  :root { color-scheme: light; }
+  body { background: white; color: #1c1c1e; background-image: none; }
   .sheet { max-width: none; padding: 0; }
   a { color: inherit; text-decoration: none; }
+  section, .kpi, .attack, pre, .toc a { background: white; color: #1c1c1e; }
+  section, .kpi, .attack { border-color: rgba(60, 60, 67, 0.18); }
+  .meta, .empty, footer, h3, .kpi span, .bar-n, th { color: #6c6c70; }
+  .fill { background: #1c1c1e; }
   .attack, .kpi, tr { break-inside: avoid; }
 }
 """
@@ -468,7 +549,10 @@ def render_html(stats: dict) -> str:
             "<div class='split'><div><h3>Имена при входе</h3>",
             _htable(
                 ["Имя", "Попытки"],
-                [[row.get("username"), row.get("n")] for row in stats.get("top_usernames") or []],
+                [
+                    [_shown(row.get("username")), row.get("n")]
+                    for row in _readable_rows(stats.get("top_usernames"), "username")
+                ],
             ),
             "</div><div><h3>Методы HTTP</h3>",
             _htable(
@@ -476,20 +560,51 @@ def render_html(stats: dict) -> str:
                 [[row.get("method"), row.get("n")] for row in stats.get("top_methods") or []],
             ),
             "</div></div>",
+            "<h3>Как входили</h3>",
+            _htable(
+                ["Метод", "Раз"],
+                [
+                    [_method_label(row.get("method")), row.get("n")]
+                    for row in stats.get("top_auth_methods") or []
+                ],
+            ),
             "<h3>Команды</h3>",
+            "<p class='meta'>В таблицу попадают только читаемые строки. Бинарный канал SSH и обрывки с управляющими символами сюда не входят.</p>",
             _htable(
                 ["Команда", "Раз"],
-                [[row.get("command"), row.get("n")] for row in stats.get("top_commands") or []],
+                [
+                    [row.get("command"), row.get("n")]
+                    for row in _readable_rows(stats.get("top_commands"), "command")
+                ],
             ),
             "<h3>Неразобранные команды</h3>",
             _htable(
                 ["Команда", "Раз"],
-                [[row.get("command"), row.get("n")] for row in stats.get("top_unclassified") or []],
+                [
+                    [row.get("command"), row.get("n")]
+                    for row in _readable_rows(stats.get("top_unclassified"), "command")
+                ],
             ),
             "<h3>Пути HTTP</h3>",
             _htable(
                 ["Путь", "Раз"],
-                [[row.get("path"), row.get("n")] for row in stats.get("top_paths") or []],
+                [
+                    [row.get("path"), row.get("n")]
+                    for row in _readable_rows(stats.get("top_paths"), "path")
+                ],
+            ),
+            "<h3>Коды ответа HTTP</h3>",
+            _htable(
+                ["Код", "Раз"],
+                [[row.get("status"), row.get("n")] for row in stats.get("top_statuses") or []],
+            ),
+            "<h3>Баннеры клиентов</h3>",
+            _htable(
+                ["Баннер", "Сессии"],
+                [
+                    [row.get("banner"), row.get("n")]
+                    for row in _readable_rows(stats.get("top_banners"), "banner")
+                ],
             ),
             "</section>",
             "<section id='notable'><h2>Опасные сессии</h2>",
@@ -498,17 +613,36 @@ def render_html(stats: dict) -> str:
             "<section id='sessions'><h2>Сессии</h2>",
             _session_note(stats),
             _htable(
-                ["Время", "Сессия", "IP", "Страна", "Протокол", "Метка", "Имя", "Команд"],
+                [
+                    "Время",
+                    "Конец",
+                    "Сессия",
+                    "IP",
+                    "Страна",
+                    "Протокол",
+                    "Метка",
+                    "Вход",
+                    "Имя",
+                    "Команд",
+                    "Байты",
+                    "Баннер",
+                    "Итог",
+                ],
                 [
                     [
                         row.get("started_at"),
+                        row.get("ended_at") or "ещё идёт",
                         row.get("id"),
                         row.get("ip"),
                         row.get("country") or "-",
                         f"{row.get('proto') or ''} {row.get('dst_port') or ''}".strip(),
                         intent_label(row.get("primary_intent")),
-                        row.get("username") or "-",
+                        _auth_label(row.get("auth_result")),
+                        _shown(row.get("username")),
                         row.get("command_count") or 0,
+                        _traffic(row),
+                        _shown(row.get("client_banner")),
+                        _shown(row.get("summary")),
                     ]
                     for row in stats.get("session_rows") or stats.get("recent") or []
                 ],
@@ -624,21 +758,62 @@ def render_markdown(stats: dict) -> str:
     lines.extend(
         _md_table(
             ["Имя", "Попытки"],
-            [[row.get("username"), row.get("n")] for row in stats.get("top_usernames") or []],
+            [
+                [_shown(row.get("username")), row.get("n")]
+                for row in _readable_rows(stats.get("top_usernames"), "username")
+            ],
         )
     )
-    lines.extend(["", "## Команды", ""])
+    lines.extend(["", "## Как входили", ""])
+    lines.extend(
+        _md_table(
+            ["Метод", "Раз"],
+            [
+                [_method_label(row.get("method")), row.get("n")]
+                for row in stats.get("top_auth_methods") or []
+            ],
+        )
+    )
+    lines.extend(
+        [
+            "",
+            "## Команды",
+            "",
+            "В таблицу попадают только читаемые строки. Бинарный канал SSH сюда не входит.",
+            "",
+        ]
+    )
     lines.extend(
         _md_table(
             ["Команда", "Раз"],
-            [[row.get("command"), row.get("n")] for row in stats.get("top_commands") or []],
+            [
+                [row.get("command"), row.get("n")]
+                for row in _readable_rows(stats.get("top_commands"), "command")
+            ],
         )
     )
     lines.extend(["", "## Пути HTTP", ""])
     lines.extend(
         _md_table(
             ["Путь", "Раз"],
-            [[row.get("path"), row.get("n")] for row in stats.get("top_paths") or []],
+            [[row.get("path"), row.get("n")] for row in _readable_rows(stats.get("top_paths"), "path")],
+        )
+    )
+    lines.extend(["", "## Коды ответа HTTP", ""])
+    lines.extend(
+        _md_table(
+            ["Код", "Раз"],
+            [[row.get("status"), row.get("n")] for row in stats.get("top_statuses") or []],
+        )
+    )
+    lines.extend(["", "## Баннеры клиентов", ""])
+    lines.extend(
+        _md_table(
+            ["Баннер", "Сессии"],
+            [
+                [row.get("banner"), row.get("n")]
+                for row in _readable_rows(stats.get("top_banners"), "banner")
+            ],
         )
     )
     lines.extend(["", "## Опасные сессии", ""])
@@ -653,10 +828,13 @@ def render_markdown(stats: dict) -> str:
             f"- {_md(row.get('started_at'))}, {_md(row.get('ip'))}, "
             f"{_md(row.get('proto'))} {_md(row.get('dst_port'))}, {_md(reputation_line(row))}"
         )
-        lines.append(f"- Вход: {_md(_auth_label(row.get('auth_result')))}, имя {_md(row.get('username') or '-')}")
-        lines.append(f"- Итог: {_md(row.get('summary') or '-')}")
-        commands = row.get("commands") or []
-        http_rows = row.get("http") or []
+        lines.append(
+            f"- Вход: {_md(_auth_label(row.get('auth_result')))}, имя {_md(_shown(row.get('username')))}"
+        )
+        lines.append(f"- Баннер: {_md(_shown(row.get('client_banner')))}. Трафик: {_md(_traffic(row))}")
+        lines.append(f"- Итог: {_md(_shown(row.get('summary')))}")
+        commands = [item for item in (row.get("commands") or []) if readable_text(item)]
+        http_rows = [item for item in (row.get("http") or []) if readable_text(item)]
         if commands:
             lines.append("- Команды:")
             lines.extend(f"  - {_md(item)}" for item in commands)
@@ -672,17 +850,36 @@ def render_markdown(stats: dict) -> str:
         lines.append("")
     lines.extend(
         _md_table(
-            ["Время", "Сессия", "IP", "Страна", "Протокол", "Метка", "Имя", "Команд"],
+            [
+                "Время",
+                "Конец",
+                "Сессия",
+                "IP",
+                "Страна",
+                "Протокол",
+                "Метка",
+                "Вход",
+                "Имя",
+                "Команд",
+                "Байты",
+                "Баннер",
+                "Итог",
+            ],
             [
                 [
                     row.get("started_at"),
+                    row.get("ended_at") or "ещё идёт",
                     row.get("id"),
                     row.get("ip"),
                     row.get("country"),
                     f"{row.get('proto') or ''} {row.get('dst_port') or ''}".strip(),
                     intent_label(row.get("primary_intent")),
-                    row.get("username"),
+                    _auth_label(row.get("auth_result")),
+                    _shown(row.get("username")),
                     row.get("command_count") or 0,
+                    _traffic(row),
+                    _shown(row.get("client_banner")),
+                    _shown(row.get("summary")),
                 ]
                 for row in stats.get("session_rows") or []
             ],
@@ -727,6 +924,7 @@ def report_json(stats: dict) -> str:
             "spamhaus_listed": _as_int(stats.get("spamhaus_listed")),
             "bytes_in": _as_int(stats.get("bytes_in")),
             "bytes_out": _as_int(stats.get("bytes_out")),
+            "open_sessions": _as_int(stats.get("open_sessions")),
             "auth": {
                 "attempts": _as_int(auth.get("attempts")),
                 "accepted": _as_int(auth.get("accepted")),
@@ -752,14 +950,23 @@ def report_json(stats: dict) -> str:
             }
             for row in stats.get("top_ports") or []
         ],
-        "top_usernames": _pairs(stats.get("top_usernames"), "username"),
+        "top_usernames": _pairs(_readable_rows(stats.get("top_usernames"), "username"), "username"),
         "top_intents": [
             {"intent": _plain(row.get("intent")), "n": _as_int(row.get("n"))}
             for row in stats.get("top_intents") or []
         ],
-        "top_commands": _pairs(stats.get("top_commands"), "command"),
-        "top_paths": _pairs(stats.get("top_paths"), "path"),
-        "top_unclassified": _pairs(stats.get("top_unclassified"), "command"),
+        "top_commands": _pairs(_readable_rows(stats.get("top_commands"), "command"), "command"),
+        "top_paths": _pairs(_readable_rows(stats.get("top_paths"), "path"), "path"),
+        "top_unclassified": _pairs(_readable_rows(stats.get("top_unclassified"), "command"), "command"),
+        "top_banners": _pairs(_readable_rows(stats.get("top_banners"), "banner"), "banner"),
+        "top_auth_methods": [
+            {"method": _plain(row.get("method")), "n": _as_int(row.get("n"))}
+            for row in stats.get("top_auth_methods") or []
+        ],
+        "top_statuses": [
+            {"status": _as_int(row.get("status")), "n": _as_int(row.get("n"))}
+            for row in stats.get("top_statuses") or []
+        ],
         "top_channels": [
             {"channel": _plain(row.get("channel")), "n": _as_int(row.get("n"))}
             for row in stats.get("top_channels") or []
@@ -804,6 +1011,10 @@ def render_csv(stats: dict) -> str:
             "auth_result",
             "command_count",
             "summary",
+            "bytes_in",
+            "bytes_out",
+            "banner",
+            "city",
         ]
     )
     for row in stats.get("session_rows") or []:
@@ -823,10 +1034,14 @@ def render_csv(stats: dict) -> str:
                 _csv_cell(row.get("proto")),
                 port if isinstance(port, int) and not isinstance(port, bool) else "",
                 _csv_cell(row.get("primary_intent")),
-                _csv_cell(row.get("username")),
+                _csv_cell(_shown(row.get("username"), "")),
                 _csv_cell(row.get("auth_result")),
                 _as_int(row.get("command_count")),
                 _csv_cell(row.get("summary")),
+                _as_int(row.get("bytes_in")),
+                _as_int(row.get("bytes_out")),
+                _csv_cell(_shown(row.get("client_banner"), "")),
+                _csv_cell(row.get("city")),
             ]
         )
     return "\ufeff" + buffer.getvalue()
@@ -838,6 +1053,20 @@ def _generated() -> str:
 
 def _h(value: object) -> str:
     return escape(_plain(value), quote=True)
+
+
+def _readable_rows(rows: object, key: str) -> list:
+    return [row for row in (rows or []) if readable_text(row.get(key))]
+
+
+def _shown(value: object, missing: str = "-") -> str:
+    """Пустое поле и бинарный обрывок не печатаются как текст клиента."""
+    text = "" if value is None else str(value).strip()
+    if not text:
+        return missing
+    if not readable_text(text):
+        return "неразборчиво"
+    return text
 
 
 def _md(value: object) -> str:
@@ -882,7 +1111,21 @@ def _channel_label(name: object) -> str:
 
 def _auth_label(name: object) -> str:
     key = "" if name is None else str(name).strip()
-    return _AUTH_RU.get(key, _plain(key) or "-")
+    return _AUTH_RU.get(key, _shown(key))
+
+
+def _method_label(name: object) -> str:
+    key = "" if name is None else str(name).strip()
+    gloss = _METHOD_RU.get(key)
+    if gloss is None:
+        return _shown(key)
+    return f"{gloss} ({key})"
+
+
+def _traffic(row: dict) -> str:
+    if "bytes_in" not in row and "bytes_out" not in row:
+        return "-"
+    return f"{_size(_as_int(row.get('bytes_in')))} / {_size(_as_int(row.get('bytes_out')))}"
 
 
 def _window_line(stats: dict) -> str:
@@ -905,8 +1148,12 @@ def _window_line(stats: dict) -> str:
 
 def _lead(stats: dict) -> str:
     auth = stats.get("auth") or {}
+    open_bit = ""
+    if "open_sessions" in stats:
+        open_bit = f" Из них ещё идут: {int(stats.get('open_sessions') or 0)}."
     return (
-        f"В срезе {int(stats.get('sessions') or 0)} сессий с {int(stats.get('unique_ips') or 0)} адресов. "
+        f"В срезе {int(stats.get('sessions') or 0)} сессий с {int(stats.get('unique_ips') or 0)} адресов."
+        f"{open_bit} "
         f"Сессий с опасной меткой: {len(stats.get('notable') or [])}. "
         f"Адресов в списке Spamhaus: {int(stats.get('spamhaus_listed') or 0)}. "
         f"Попыток входа: {int(auth.get('attempts') or 0)}, "
@@ -950,7 +1197,10 @@ def _kpis(stats: dict) -> str:
         (auth.get("attempts") or 0, "попыток входа"),
         (auth.get("accepted") or 0, "приняты как настоящие"),
         (_size(_as_int(stats.get("bytes_in"))), "входящих"),
+        (_size(_as_int(stats.get("bytes_out"))), "исходящих"),
     ]
+    if "open_sessions" in stats:
+        cards.insert(1, (stats.get("open_sessions") or 0, "ещё идут"))
     parts = []
     for value, label in cards:
         parts.append(f"<div class='kpi'><b>{_h(value)}</b><span>{_h(label)}</span></div>")
@@ -991,7 +1241,7 @@ def _htable(headers: list[str], rows: list[list[object]]) -> str:
         body = "".join(
             "<tr>" + "".join(f"<td>{_h(cell)}</td>" for cell in row) + "</tr>" for row in rows
         )
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+    return f"<div class='table-wrap'><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"
 
 
 def _notable_block(stats: dict) -> str:
@@ -1029,9 +1279,12 @@ def _notable_block(stats: dict) -> str:
             ", ",
             _h(reputation_line(row)),
             "</p>",
-            f"<p>Вход: {_h(_auth_label(row.get('auth_result')))}, имя {_h(row.get('username') or '-')}.</p>",
-            f"<p>{_h(row.get('summary') or 'Итог ещё не собран.')}</p>",
+            f"<p>Вход: {_h(_auth_label(row.get('auth_result')))}, имя {_h(_shown(row.get('username')))}.</p>",
+            f"<p>Баннер: {_h(_shown(row.get('client_banner')))}. Трафик: {_h(_traffic(row))}.</p>",
+            f"<p>{_h(_shown(row.get('summary'), 'Итог ещё не собран.'))}</p>",
         ]
+        commands = [item for item in commands if readable_text(item)]
+        http_rows = [item for item in http_rows if readable_text(item)]
         if commands:
             card.append("<h3>Команды</h3>")
             card.extend(f"<pre>{_h(item)}</pre>" for item in commands)
@@ -1099,15 +1352,19 @@ def _session_record(row: dict) -> dict:
         "proto": _plain(row.get("proto")),
         "dst_port": _as_optional_int(row.get("dst_port")),
         "intent": _plain(row.get("primary_intent") or row.get("intent")),
-        "username": _plain(row.get("username")),
+        "username": _plain(_shown(row.get("username"), "")),
         "auth_result": _plain(row.get("auth_result")),
         "command_count": _as_int(row.get("command_count")),
+        "bytes_in": _as_int(row.get("bytes_in")),
+        "bytes_out": _as_int(row.get("bytes_out")),
+        "banner": _plain(_shown(row.get("client_banner"), "")),
+        "city": _plain(row.get("city")),
         "summary": _plain(row.get("summary")),
     }
 
 
 def _notable_record(row: dict) -> dict:
     record = _session_record(row)
-    record["commands"] = [_plain(item) for item in row.get("commands") or []]
-    record["http"] = [_plain(item) for item in row.get("http") or []]
+    record["commands"] = [_plain(item) for item in row.get("commands") or [] if readable_text(item)]
+    record["http"] = [_plain(item) for item in row.get("http") or [] if readable_text(item)]
     return record

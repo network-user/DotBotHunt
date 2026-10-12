@@ -58,6 +58,32 @@ def parse_intent(value: str) -> str:
     return text
 
 
+_TEXT_MARK = set("._-/:@+*=?#,;[](){}'\"\\|<>~`!$%^&")
+
+
+def readable_text(value: object) -> bool:
+    """Строка годится для отчёта: буквы любого языка, а не бинарный канал SSH.
+
+    Управляющие символы, NUL, DEL и символ замены отбрасывают строку.
+    ESC остаётся: его позже показывают как ^[, чтобы последовательность не исполнилась.
+    """
+    text = "" if value is None else str(value).strip()
+    if not text or "\ufffd" in text or "\x00" in text:
+        return False
+    kept = 0
+    for char in text:
+        code = ord(char)
+        if code < 32 and code not in (9, 10, 13, 27):
+            return False
+        if code == 127:
+            return False
+        if char.isalnum() or char.isspace() or code == 27 or char in _TEXT_MARK:
+            kept += 1
+    if kept / len(text) < 0.9:
+        return False
+    return any(char.isalnum() for char in text)
+
+
 def is_local_ip(ip: str) -> bool:
     try:
         addr = ipaddress.ip_address(normalize_ip(ip))
