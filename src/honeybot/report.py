@@ -361,25 +361,30 @@ section {
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .bar {
   display: grid;
-  grid-template-columns: minmax(9rem, 18rem) 1fr auto;
+  grid-template-columns: minmax(12rem, 24rem) 1fr auto;
   gap: 8px;
   align-items: center;
   margin: 6px 0;
 }
-.bar-label { overflow-wrap: anywhere; }
+.bar-label { overflow-wrap: break-word; }
 .track { background: rgba(255, 255, 255, 0.08); height: 6px; border-radius: 999px; overflow: hidden; }
 .fill { display: block; height: 100%; background: var(--ink); border-radius: 999px; }
 .fill.hot { background: var(--hot); }
 .fill.warm { background: var(--warm); }
 .bar-n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 2rem; }
 .table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
+table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 8px;
+}
 th, td {
   border-bottom: 1px solid var(--line);
   padding: 8px;
   text-align: left;
   vertical-align: top;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 th {
   font-size: 12px;
@@ -387,6 +392,12 @@ th {
   text-transform: uppercase;
   color: var(--quiet);
   font-weight: 600;
+}
+table.wrap-text td:first-child,
+table.wrap-end td:last-child {
+  white-space: normal;
+  overflow-wrap: break-word;
+  max-width: 36rem;
 }
 code, pre { font-family: "Cascadia Mono", ui-monospace, SFMono-Regular, Consolas, monospace; }
 pre {
@@ -437,6 +448,12 @@ footer {
   .meta, .empty, footer, h3, .kpi span, .bar-n, th { color: #6c6c70; }
   .fill { background: #1c1c1e; }
   .attack, .kpi, tr { break-inside: avoid; }
+  table { width: 100%; }
+  th, td, table.wrap-text td:first-child, table.wrap-end td:last-child {
+    white-space: normal;
+    overflow-wrap: break-word;
+    max-width: none;
+  }
 }
 """
 
@@ -507,18 +524,7 @@ def render_html(stats: dict) -> str:
                     for row in stats.get("top_ips") or []
                 ],
             ),
-            "<div class='split'>",
-            "<div><h3>Страны</h3>",
-            _htable(
-                ["Страна", "IP"],
-                [[row.get("country"), row.get("n")] for row in stats.get("top_countries") or []],
-            ),
-            "</div><div><h3>Города</h3>",
-            _htable(
-                ["Город", "IP"],
-                [[row.get("city"), row.get("n")] for row in stats.get("top_cities") or []],
-            ),
-            "</div></div>",
+            _geo_block(stats),
             "<h3>Сети</h3>",
             _htable(
                 ["Провайдер", "ASN", "IP"],
@@ -526,6 +532,7 @@ def render_html(stats: dict) -> str:
                     [row.get("org"), row.get("asn") or "-", row.get("n")]
                     for row in stats.get("top_orgs") or []
                 ],
+                wrap="wrap-text",
             ),
             "</section>",
             "<section id='traffic'><h2>Куда стучались</h2>",
@@ -576,6 +583,7 @@ def render_html(stats: dict) -> str:
                     [row.get("command"), row.get("n")]
                     for row in _readable_rows(stats.get("top_commands"), "command")
                 ],
+                wrap="wrap-text",
             ),
             "<h3>Неразобранные команды</h3>",
             _htable(
@@ -584,6 +592,7 @@ def render_html(stats: dict) -> str:
                     [row.get("command"), row.get("n")]
                     for row in _readable_rows(stats.get("top_unclassified"), "command")
                 ],
+                wrap="wrap-text",
             ),
             "<h3>Пути HTTP</h3>",
             _htable(
@@ -592,6 +601,7 @@ def render_html(stats: dict) -> str:
                     [row.get("path"), row.get("n")]
                     for row in _readable_rows(stats.get("top_paths"), "path")
                 ],
+                wrap="wrap-text",
             ),
             "<h3>Коды ответа HTTP</h3>",
             _htable(
@@ -605,6 +615,7 @@ def render_html(stats: dict) -> str:
                     [row.get("banner"), row.get("n")]
                     for row in _readable_rows(stats.get("top_banners"), "banner")
                 ],
+                wrap="wrap-text",
             ),
             "</section>",
             "<section id='notable'><h2>Опасные сессии</h2>",
@@ -641,11 +652,12 @@ def render_html(stats: dict) -> str:
                         _shown(row.get("username")),
                         row.get("command_count") or 0,
                         _traffic(row),
-                        _shown(row.get("client_banner")),
-                        _shown(row.get("summary")),
+                        _cell(row.get("client_banner"), 48),
+                        _outcome(row.get("summary")),
                     ]
                     for row in stats.get("session_rows") or stats.get("recent") or []
                 ],
+                wrap="wrap-end",
             ),
             "</section>",
             "<section id='events'><h2>Журнал событий</h2>",
@@ -661,6 +673,7 @@ def render_html(stats: dict) -> str:
                     ]
                     for row in stats.get("events") or stats.get("recent_events") or []
                 ],
+                wrap="wrap-end",
             ),
             "</section>",
             "<footer>",
@@ -832,7 +845,7 @@ def render_markdown(stats: dict) -> str:
             f"- Вход: {_md(_auth_label(row.get('auth_result')))}, имя {_md(_shown(row.get('username')))}"
         )
         lines.append(f"- Баннер: {_md(_shown(row.get('client_banner')))}. Трафик: {_md(_traffic(row))}")
-        lines.append(f"- Итог: {_md(_shown(row.get('summary')))}")
+        lines.append(f"- Итог: {_md(_outcome(row.get('summary')))}")
         commands = [item for item in (row.get("commands") or []) if readable_text(item)]
         http_rows = [item for item in (row.get("http") or []) if readable_text(item)]
         if commands:
@@ -878,8 +891,8 @@ def render_markdown(stats: dict) -> str:
                     _shown(row.get("username")),
                     row.get("command_count") or 0,
                     _traffic(row),
-                    _shown(row.get("client_banner")),
-                    _shown(row.get("summary")),
+                    _cell(row.get("client_banner"), 48),
+                    _outcome(row.get("summary")),
                 ]
                 for row in stats.get("session_rows") or []
             ],
@@ -1069,6 +1082,22 @@ def _shown(value: object, missing: str = "-") -> str:
     return text
 
 
+def _outcome(value: object) -> str:
+    """Плотная таблица: предложение без обрезанного хвоста команды."""
+    text = _shown(value, "ещё не собран")
+    if text == "неразборчиво":
+        return text
+    head = text.partition(" Фрагмент:")[0].rstrip()
+    return head or "ещё не собран"
+
+
+def _cell(value: object, limit: int, missing: str = "-") -> str:
+    text = _shown(value, missing)
+    if limit and len(text) > limit:
+        return text[: limit - 3].rstrip() + "..."
+    return text
+
+
 def _md(value: object) -> str:
     return _plain(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
 
@@ -1162,9 +1191,12 @@ def _lead(stats: dict) -> str:
 
 
 def _timeline_caption(stats: dict) -> str:
+    n = len(stats.get("timeline") or [])
     if stats.get("timeline_unit") == "hour":
         return "Столбцы по часам. Окно короче двух суток, поэтому день разбит."
-    return "Столбцы по дням. Показаны последние 48 непустых интервалов."
+    if n >= 48:
+        return "Столбцы по дням. Показаны последние 48 непустых интервалов."
+    return "Столбцы по дням."
 
 
 def _bucket_label(bucket: object, unit: object) -> str:
@@ -1221,7 +1253,10 @@ def _bars(rows: list[tuple[object, int, str]]) -> str:
     peak = max(item[1] for item in rows) or 1
     parts = []
     for label, count, heat in rows:
-        width = round(100 * count / peak)
+        if count <= 0:
+            width = 0
+        else:
+            width = min(100, max(3, round(100 * count / peak)))
         klass = f" {heat}" if heat in {"hot", "warm"} else ""
         parts.append(
             "<div class='bar'>"
@@ -1233,7 +1268,7 @@ def _bars(rows: list[tuple[object, int, str]]) -> str:
     return "".join(parts)
 
 
-def _htable(headers: list[str], rows: list[list[object]]) -> str:
+def _htable(headers: list[str], rows: list[list[object]], wrap: str = "") -> str:
     head = "".join(f"<th>{_h(item)}</th>" for item in headers)
     if not rows:
         body = f"<tr><td colspan='{len(headers)}'>пока пусто</td></tr>"
@@ -1241,7 +1276,25 @@ def _htable(headers: list[str], rows: list[list[object]]) -> str:
         body = "".join(
             "<tr>" + "".join(f"<td>{_h(cell)}</td>" for cell in row) + "</tr>" for row in rows
         )
-    return f"<div class='table-wrap'><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"
+    klass = f" class='{wrap}'" if wrap in {"wrap-text", "wrap-end"} else ""
+    return (
+        f"<div class='table-wrap'><table{klass}><thead><tr>{head}</tr></thead>"
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _geo_block(stats: dict) -> str:
+    countries = [[row.get("country"), row.get("n")] for row in stats.get("top_countries") or []]
+    cities = [[row.get("city"), row.get("n")] for row in stats.get("top_cities") or []]
+    left = ""
+    right = ""
+    if countries:
+        left = "<div><h3>Страны</h3>" + _htable(["Страна", "IP"], countries) + "</div>"
+    if cities:
+        right = "<div><h3>Города</h3>" + _htable(["Город", "IP"], cities) + "</div>"
+    if left and right:
+        return "<div class='split'>" + left + right + "</div>"
+    return left + right
 
 
 def _notable_block(stats: dict) -> str:
@@ -1281,7 +1334,7 @@ def _notable_block(stats: dict) -> str:
             "</p>",
             f"<p>Вход: {_h(_auth_label(row.get('auth_result')))}, имя {_h(_shown(row.get('username')))}.</p>",
             f"<p>Баннер: {_h(_shown(row.get('client_banner')))}. Трафик: {_h(_traffic(row))}.</p>",
-            f"<p>{_h(_shown(row.get('summary'), 'Итог ещё не собран.'))}</p>",
+            f"<p>{_h(_outcome(row.get('summary')))}</p>",
         ]
         commands = [item for item in commands if readable_text(item)]
         http_rows = [item for item in http_rows if readable_text(item)]

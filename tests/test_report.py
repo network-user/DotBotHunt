@@ -169,6 +169,75 @@ def test_csv_quotes_formula_cells():
     assert text.startswith("\ufeff")
 
 
+def test_html_tables_do_not_glyph_wrap_or_hide_small_bars():
+    html = render_html(
+        {
+            "sessions": 2,
+            "unique_ips": 1,
+            "spamhaus_listed": 0,
+            "top_countries": [{"country": "US", "n": 1}],
+            "top_cities": [],
+            "top_intents": [
+                {"intent": "recon_host", "n": 1174},
+                {"intent": "auth_guess", "n": 2},
+            ],
+            "timeline": [{"bucket": "2026-10-12", "n": 3}],
+            "timeline_unit": "day",
+            "session_rows": [
+                {
+                    "id": "33c1924f8905",
+                    "started_at": "2026-10-12T12:47:05+00:00",
+                    "ip": "221.203.142.26",
+                    "proto": "ssh",
+                    "dst_port": 2222,
+                    "primary_intent": "fetch_and_run",
+                    "summary": (
+                        "Метки: fetch_and_run. Команда записана. "
+                        "Фрагмент: uname -a; echo -e \"\\x61\"; -----BEGIN OPENSSH PR"
+                    ),
+                    "client_banner": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/90",
+                }
+            ],
+            "notable": [
+                {
+                    "id": "33c1924f8905",
+                    "primary_intent": "fetch_and_run",
+                    "summary": (
+                        "Метки: fetch_and_run. Команда записана. "
+                        "Фрагмент: uname -a; echo -e \"\\x61\"; -----BEGIN OPENSSH PR"
+                    ),
+                    "commands": ["uname -a; echo -e \"\\x61\""],
+                }
+            ],
+        }
+    )
+    body, _, footer = html.partition("<footer>")
+    assert "overflow-wrap: anywhere" not in html
+    assert "white-space: nowrap" in html
+    assert "width: max-content" in html
+    assert "width:0%" not in html
+    assert "width:3%" in html
+    assert "Фрагмент:" not in body
+    assert "Команда записана" in body
+    assert "uname -a" in body
+    assert "Города" not in body
+    assert "Страны" in body
+    assert "Столбцы по дням. Показаны последние 48" not in body
+    assert "ещё идёт" in body
+    markdown = render_markdown(
+        {
+            "session_rows": [
+                {
+                    "id": "abc",
+                    "summary": "Метки: x. Предложение. Фрагмент: curl http://evil",
+                }
+            ]
+        }
+    )
+    assert "Предложение" in markdown
+    assert "Фрагмент: curl" not in markdown.split("## Журнал")[0]
+
+
 def test_html_survives_plain_stats_and_controls():
     html = render_html(
         {

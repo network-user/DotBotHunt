@@ -173,7 +173,9 @@ def reconstruct(bundle: dict, rules: Rules | None = None) -> Result:
     sentence = rules.summary.get(primary, "Команды записаны.")
     evidence = _evidence(primary, commands, http_rows, rules)
     if evidence:
-        snippet = re.sub(r"\s+", " ", evidence).strip()[:120]
+        snippet = re.sub(r"\s+", " ", evidence).strip()
+        if len(snippet) > 120:
+            snippet = snippet[:117].rstrip() + "..."
         sentence = f"{sentence} Фрагмент: {snippet}"
     labels = ", ".join(ordered)
     summary = f"Метки: {labels}. {sentence}"
