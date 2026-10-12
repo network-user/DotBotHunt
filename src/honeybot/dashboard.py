@@ -40,23 +40,23 @@ def _page(title: str, body: str, refresh: str = "") -> str:
 {meta}<title>{escape(title)}</title>
 <style>
 :root {{
-  color-scheme: dark;
-  --bg: #121612;
-  --panel: #1b211b;
-  --line: #314034;
-  --ink: #e4ecdf;
-  --muted: #93a396;
-  --amber: #e0b15a;
-  --hot: #e07a5f;
-  --ok: #8fbf8a;
-  --warn: #d2a15a;
+  color-scheme: light;
+  --bg: #f4f1ea;
+  --panel: #fff;
+  --line: #d9d3c7;
+  --ink: #1c1c1c;
+  --muted: #5e584e;
+  --amber: #1d4e89;
+  --hot: #9c2f2f;
+  --ok: #2d6a4f;
+  --warn: #8a5a12;
 }}
 * {{ box-sizing: border-box; }}
 body {{
   margin: 0;
-  font: 14px/1.45 "Segoe UI", sans-serif;
-  color: var(--ink);
-  background: var(--bg);
+  font: 15px/1.45 "Segoe UI", sans-serif;
+  color: #1c1c1c;
+  background: #f4f1ea;
 }}
 a {{ color: var(--amber); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
@@ -68,7 +68,7 @@ header.top {{
   align-items: baseline;
   padding: 0.9rem 1.2rem;
   border-bottom: 1px solid var(--line);
-  background: #161c16;
+  background: #fff;
   position: sticky;
   top: 0;
 }}
@@ -101,15 +101,15 @@ main {{ padding: 1rem 1.2rem 2.5rem; max-width: 1180px; }}
 .chip.on {{ color: var(--ink); border-color: var(--amber); }}
 form.search {{ display: flex; gap: 0.4rem; flex-wrap: wrap; }}
 input[type="search"] {{
-  background: #101510;
-  color: var(--ink);
+  background: #fff;
+  color: #1c1c1c;
   border: 1px solid var(--line);
   padding: 0.3rem 0.45rem;
   min-width: 16rem;
 }}
 button {{
-  background: #2a3328;
-  color: var(--ink);
+  background: #efeae2;
+  color: #1c1c1c;
   border: 1px solid var(--line);
   padding: 0.3rem 0.6rem;
 }}
@@ -118,7 +118,7 @@ h2 {{ font-size: 1rem; margin: 1.2rem 0 0.4rem; }}
 .scroll {{ overflow-x: auto; border: 1px solid var(--line); }}
 table {{ border-collapse: collapse; width: 100%; background: var(--panel); }}
 th, td {{ padding: 0.35rem 0.5rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }}
-th {{ color: var(--muted); font-weight: 600; background: #202820; }}
+th {{ color: var(--muted); font-weight: 600; background: #efeae2; }}
 tr.open td:first-child {{ box-shadow: inset 3px 0 0 var(--ok); }}
 tr.hot td:first-child {{ box-shadow: inset 3px 0 0 var(--hot); }}
 .tag {{ color: var(--muted); }}
@@ -165,7 +165,7 @@ tr.hot td:first-child {{ box-shadow: inset 3px 0 0 var(--hot); }}
   header.top, main {{ padding-left: 0.7rem; padding-right: 0.7rem; }}
   input[type="search"] {{ min-width: 0; width: 100%; }}
 }}
-</style></head><body>
+</style></head><body style="margin:0;background:#f4f1ea;color:#1c1c1c">
 {body}
 </body></html>"""
 
