@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 
 from honeybot.util import readable_text
@@ -282,6 +282,46 @@ _METHOD_RU = {
 _HOT = {"fetch_and_run", "reverse_shell", "miner"}
 _WARM = {"webshell", "persistence", "abuse_verb"}
 
+_MONTHS_RU = (
+    "",
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+)
+_WEEKDAYS_RU = (
+    "понедельник",
+    "вторник",
+    "среда",
+    "четверг",
+    "пятница",
+    "суббота",
+    "воскресенье",
+)
+_SESSION_HEADERS = [
+    "Время",
+    "Конец",
+    "Сессия",
+    "IP",
+    "Страна",
+    "Протокол",
+    "Метка",
+    "Вход",
+    "Имя",
+    "Команд",
+    "Байты",
+    "Баннер",
+    "Итог",
+]
+
 _REPORT_CSS = """
 :root {
   color-scheme: dark;
@@ -428,6 +468,20 @@ pre {
 .attack-hot .tag { color: var(--hot); background: var(--hot-bg); }
 .attack-warm { box-shadow: inset 3px 0 0 var(--warm); }
 .attack-warm .tag { color: var(--warm); background: var(--warm-bg); }
+.day {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+.day > h3 {
+  font-size: 16px;
+  margin: 0 0 8px;
+  color: var(--ink);
+}
+.day .kpis { margin-top: 10px; }
+.day .lead { font-size: 15px; max-width: none; }
 footer {
   margin-top: 22px;
   border-top: 1px solid var(--line);
@@ -443,8 +497,8 @@ footer {
   body { background: white; color: #1c1c1e; background-image: none; }
   .sheet { max-width: none; padding: 0; }
   a { color: inherit; text-decoration: none; }
-  section, .kpi, .attack, pre, .toc a { background: white; color: #1c1c1e; }
-  section, .kpi, .attack { border-color: rgba(60, 60, 67, 0.18); }
+  section, .kpi, .attack, .day, pre, .toc a { background: white; color: #1c1c1e; }
+  section, .kpi, .attack, .day { border-color: rgba(60, 60, 67, 0.18); }
   .meta, .empty, footer, h3, .kpi span, .bar-n, th { color: #6c6c70; }
   .fill { background: #1c1c1e; }
   .attack, .kpi, tr { break-inside: avoid; }
@@ -499,6 +553,9 @@ def render_html(stats: dict) -> str:
                     for row in stats.get("timeline") or []
                 ]
             ),
+            "</section>",
+            "<section id='days'><h2>По дням</h2>",
+            _days_block(stats),
             "</section>",
             "<section id='intents'><h2>Метки</h2>",
             _bars(
@@ -622,59 +679,11 @@ def render_html(stats: dict) -> str:
             _notable_block(stats),
             "</section>",
             "<section id='sessions'><h2>Сессии</h2>",
-            _session_note(stats),
-            _htable(
-                [
-                    "Время",
-                    "Конец",
-                    "Сессия",
-                    "IP",
-                    "Страна",
-                    "Протокол",
-                    "Метка",
-                    "Вход",
-                    "Имя",
-                    "Команд",
-                    "Байты",
-                    "Баннер",
-                    "Итог",
-                ],
-                [
-                    [
-                        row.get("started_at"),
-                        row.get("ended_at") or "ещё идёт",
-                        row.get("id"),
-                        row.get("ip"),
-                        row.get("country") or "-",
-                        f"{row.get('proto') or ''} {row.get('dst_port') or ''}".strip(),
-                        intent_label(row.get("primary_intent")),
-                        _auth_label(row.get("auth_result")),
-                        _shown(row.get("username")),
-                        row.get("command_count") or 0,
-                        _traffic(row),
-                        _cell(row.get("client_banner"), 48),
-                        _outcome(row.get("summary")),
-                    ]
-                    for row in stats.get("session_rows") or stats.get("recent") or []
-                ],
-                wrap="wrap-end",
-            ),
+            _session_block(stats),
             "</section>",
             "<section id='events'><h2>Журнал событий</h2>",
             "<p class='meta'>Сюда пишутся предел соединений, сбой разбора HTTP и ошибка обогащения. Команды клиентов в этот журнал не входят.</p>",
-            _htable(
-                ["Время", "Сессия", "Тип", "Деталь"],
-                [
-                    [
-                        row.get("ts"),
-                        row.get("session_id") or "-",
-                        row.get("kind"),
-                        row.get("detail"),
-                    ]
-                    for row in stats.get("events") or stats.get("recent_events") or []
-                ],
-                wrap="wrap-end",
-            ),
+            _event_block(stats),
             "</section>",
             "<footer>",
             "<p>Пароли, ключи и секреты попыток входа в этот файл не попадают. "
@@ -735,6 +744,8 @@ def render_markdown(stats: dict) -> str:
             ],
         )
     )
+    lines.extend(["", "## По дням", ""])
+    lines.extend(_md_days(stats))
     lines.extend(["", "## Метки", ""])
     lines.extend(
         _md_table(
@@ -830,84 +841,14 @@ def render_markdown(stats: dict) -> str:
         )
     )
     lines.extend(["", "## Опасные сессии", ""])
-    notable = stats.get("notable") or []
-    if not notable:
-        lines.append("В этом срезе нет сессий с метками скачивания, обратной оболочки, майнера, веб-шелла и закрепления.")
-        lines.append("")
-    for row in notable:
-        lines.append(f"### {_md(intent_label(row.get('primary_intent')))} `{_md(row.get('id'))}`")
-        lines.append("")
-        lines.append(
-            f"- {_md(row.get('started_at'))}, {_md(row.get('ip'))}, "
-            f"{_md(row.get('proto'))} {_md(row.get('dst_port'))}, {_md(reputation_line(row))}"
-        )
-        lines.append(
-            f"- Вход: {_md(_auth_label(row.get('auth_result')))}, имя {_md(_shown(row.get('username')))}"
-        )
-        lines.append(f"- Баннер: {_md(_shown(row.get('client_banner')))}. Трафик: {_md(_traffic(row))}")
-        lines.append(f"- Итог: {_md(_outcome(row.get('summary')))}")
-        commands = [item for item in (row.get("commands") or []) if readable_text(item)]
-        http_rows = [item for item in (row.get("http") or []) if readable_text(item)]
-        if commands:
-            lines.append("- Команды:")
-            lines.extend(f"  - {_md(item)}" for item in commands)
-        if http_rows:
-            lines.append("- HTTP:")
-            lines.extend(f"  - {_md(item)}" for item in http_rows)
-        if not commands and not http_rows:
-            lines.append("- Команд и HTTP-запросов в карточке нет.")
-        lines.append("")
+    lines.extend(_md_notable(stats))
     lines.extend(["## Сессии", ""])
     if stats.get("session_rows_capped"):
         lines.append(f"Показаны {len(stats.get('session_rows') or [])} последних из {stats.get('sessions') or 0}.")
         lines.append("")
-    lines.extend(
-        _md_table(
-            [
-                "Время",
-                "Конец",
-                "Сессия",
-                "IP",
-                "Страна",
-                "Протокол",
-                "Метка",
-                "Вход",
-                "Имя",
-                "Команд",
-                "Байты",
-                "Баннер",
-                "Итог",
-            ],
-            [
-                [
-                    row.get("started_at"),
-                    row.get("ended_at") or "ещё идёт",
-                    row.get("id"),
-                    row.get("ip"),
-                    row.get("country"),
-                    f"{row.get('proto') or ''} {row.get('dst_port') or ''}".strip(),
-                    intent_label(row.get("primary_intent")),
-                    _auth_label(row.get("auth_result")),
-                    _shown(row.get("username")),
-                    row.get("command_count") or 0,
-                    _traffic(row),
-                    _cell(row.get("client_banner"), 48),
-                    _outcome(row.get("summary")),
-                ]
-                for row in stats.get("session_rows") or []
-            ],
-        )
-    )
+    lines.extend(_md_session_tables(stats))
     lines.extend(["", "## Журнал событий", ""])
-    lines.extend(
-        _md_table(
-            ["Время", "Сессия", "Тип", "Деталь"],
-            [
-                [row.get("ts"), row.get("session_id"), row.get("kind"), row.get("detail")]
-                for row in stats.get("events") or stats.get("recent_events") or []
-            ],
-        )
-    )
+    lines.extend(_md_event_tables(stats))
     lines.extend(
         [
             "",
@@ -949,6 +890,7 @@ def report_json(stats: dict) -> str:
             {"bucket": _plain(row.get("bucket")), "n": _as_int(row.get("n"))}
             for row in stats.get("timeline") or []
         ],
+        "days": [_day_record(row) for row in stats.get("days") or []],
         "top_countries": _pairs(stats.get("top_countries"), "country"),
         "top_cities": _pairs(stats.get("top_cities"), "city"),
         "top_orgs": [
@@ -1209,6 +1151,7 @@ def _bucket_label(bucket: object, unit: object) -> str:
 def _toc() -> str:
     links = [
         ("#timeline", "Ход"),
+        ("#days", "По дням"),
         ("#intents", "Метки"),
         ("#actors", "Адреса"),
         ("#traffic", "Куда стучались"),
@@ -1297,6 +1240,164 @@ def _geo_block(stats: dict) -> str:
     return left + right
 
 
+def _day_key(value: object) -> str:
+    text = _plain(value)
+    return text[:10] if len(text) >= 10 else text
+
+
+def _day_label(day: object) -> str:
+    text = _day_key(day)
+    try:
+        moment = date.fromisoformat(text)
+    except ValueError:
+        return text or "-"
+    return f"{_WEEKDAYS_RU[moment.weekday()]}, {moment.day} {_MONTHS_RU[moment.month]} {moment.year}"
+
+
+def _group_by_day(rows: list[dict], field: str) -> list[tuple[str, list[dict]]]:
+    buckets: dict[str, list[dict]] = {}
+    order: list[str] = []
+    for row in rows:
+        day = _day_key(row.get(field))
+        if day not in buckets:
+            buckets[day] = []
+            order.append(day)
+        buckets[day].append(row)
+    return [(day, buckets[day]) for day in order]
+
+
+def _day_gap_note(days: list[dict]) -> str:
+    keys = sorted({_day_key(row.get("day")) for row in days if _day_key(row.get("day"))})
+    if len(keys) < 2:
+        return ""
+    have = set(keys)
+    missing: list[str] = []
+    cursor = date.fromisoformat(keys[0])
+    last = date.fromisoformat(keys[-1])
+    while cursor <= last:
+        iso = cursor.isoformat()
+        if iso not in have:
+            missing.append(iso)
+        cursor += timedelta(days=1)
+    if not missing:
+        return f"Сессии есть за {len(keys)} дней, без пропусков."
+    shown = ", ".join(_day_label(item) for item in missing)
+    return f"Сессий не было: {shown}."
+
+
+def _day_lead(row: dict) -> str:
+    bits = [
+        f"{int(row.get('sessions') or 0)} сессий с {int(row.get('unique_ips') or 0)} адресов."
+    ]
+    opened = int(row.get("open_sessions") or 0)
+    if opened:
+        bits.append(f"Ещё идут: {opened}.")
+    intents = row.get("top_intents") or []
+    if intents:
+        top = intents[0]
+        bits.append(f"Чаще всего: {intent_label(top.get('intent'))}, {int(top.get('n') or 0)}.")
+    notable = int(row.get("notable") or 0)
+    if notable:
+        bits.append(f"Опасных: {notable}.")
+    ports = row.get("top_ports") or []
+    if ports:
+        port = ports[0]
+        bits.append(
+            f"Главный порт: {_plain(port.get('proto'))} {port.get('port')}, {int(port.get('n') or 0)}."
+        )
+    ips = row.get("top_ips") or []
+    if ips:
+        item = ips[0]
+        who = _plain(item.get("ip"))
+        org = _plain(item.get("org") or "").strip()
+        if org and org != "неизвестно":
+            who += f" ({org})"
+        bits.append(f"Лидер по сессиям: {who}, {int(item.get('n') or 0)}.")
+    attempts = int(row.get("auth_attempts") or 0)
+    if attempts:
+        bits.append(
+            f"Входов: {attempts}, приняты как настоящие: {int(row.get('auth_accepted') or 0)}."
+        )
+    events = row.get("events") or []
+    if events:
+        bits.append(
+            "Журнал: "
+            + ", ".join(f"{_plain(item.get('kind'))} {int(item.get('n') or 0)}" for item in events)
+            + "."
+        )
+    return " ".join(bits)
+
+
+def _days_block(stats: dict) -> str:
+    days = stats.get("days") or []
+    if not days:
+        return "<p class='empty'>пока пусто</p>"
+    parts: list[str] = []
+    note = _day_gap_note(days)
+    if note:
+        parts.append(f"<p class='meta'>{_h(note)}</p>")
+    for row in days:
+        parts.append(_day_card(row))
+    return "".join(parts)
+
+
+def _day_card(row: dict) -> str:
+    day = _day_key(row.get("day"))
+    cards = [
+        (row.get("sessions") or 0, "сессий"),
+        (row.get("unique_ips") or 0, "адресов"),
+        (row.get("notable") or 0, "опасных"),
+        (_size(_as_int(row.get("bytes_in"))), "входящих"),
+    ]
+    kpis = "<div class='kpis'>" + "".join(
+        f"<div class='kpi'><b>{_h(value)}</b><span>{_h(label)}</span></div>" for value, label in cards
+    ) + "</div>"
+    intent_bars = _bars(
+        [
+            (intent_label(item.get("intent")), int(item.get("n") or 0), _heat(item.get("intent")))
+            for item in row.get("top_intents") or []
+        ]
+    )
+    ports = _htable(
+        ["Протокол", "Порт", "Сессии"],
+        [
+            [item.get("proto"), item.get("port"), item.get("n")]
+            for item in row.get("top_ports") or []
+        ],
+    )
+    ips = _htable(
+        ["IP", "Сессии", "Страна", "Провайдер"],
+        [
+            [
+                item.get("ip"),
+                item.get("n"),
+                item.get("country") or "-",
+                item.get("org") or "неизвестно",
+            ]
+            for item in row.get("top_ips") or []
+        ],
+        wrap="wrap-end",
+    )
+    commands = row.get("top_commands") or []
+    command_html = ""
+    if commands:
+        command_html = "<h3>Команды дня</h3>" + _htable(
+            ["Команда", "Раз"],
+            [[item.get("command"), item.get("n")] for item in commands],
+            wrap="wrap-text",
+        )
+    return (
+        f"<article class='day' id='day-{_h(day)}'>"
+        f"<h3>{_h(_day_label(day))}</h3>"
+        f"<p class='lead'>{_h(_day_lead(row))}</p>"
+        f"{kpis}"
+        "<div class='split'><div><h3>Метки</h3>"
+        f"{intent_bars}</div><div><h3>Порты</h3>{ports}</div></div>"
+        f"<h3>Адреса</h3>{ips}{command_html}"
+        "</article>"
+    )
+
+
 def _notable_block(stats: dict) -> str:
     rows = stats.get("notable") or []
     if not rows:
@@ -1305,50 +1406,229 @@ def _notable_block(stats: dict) -> str:
             "обратной оболочки, майнера, веб-шелла и закрепления.</p>"
         )
     parts = []
-    for row in rows:
-        intent = str(row.get("primary_intent") or "")
-        heat = _heat(intent)
-        klass = f" attack-{heat}" if heat else ""
-        commands = row.get("commands") or []
-        http_rows = row.get("http") or []
-        card = [
-            f"<article class='attack{klass}'>",
-            "<header>",
-            f"<span class='tag'>{_h(intent_label(intent))}</span>",
-            f"<code>{_h(row.get('id'))}</code>",
-            "</header>",
-            "<p class='meta'>",
-            _h(row.get("started_at") or ""),
-            " · ",
-            _h(row.get("ip") or ""),
-            ", ",
-            _h(row.get("country") or "-"),
-            ", ",
-            _h(row.get("org") or "неизвестно"),
-            ", ",
-            _h(str(row.get("proto") or "")),
-            " ",
-            _h(row.get("dst_port") or ""),
-            ", ",
-            _h(reputation_line(row)),
-            "</p>",
-            f"<p>Вход: {_h(_auth_label(row.get('auth_result')))}, имя {_h(_shown(row.get('username')))}.</p>",
-            f"<p>Баннер: {_h(_shown(row.get('client_banner')))}. Трафик: {_h(_traffic(row))}.</p>",
-            f"<p>{_h(_outcome(row.get('summary')))}</p>",
-        ]
-        commands = [item for item in commands if readable_text(item)]
-        http_rows = [item for item in http_rows if readable_text(item)]
-        if commands:
-            card.append("<h3>Команды</h3>")
-            card.extend(f"<pre>{_h(item)}</pre>" for item in commands)
-        if http_rows:
-            card.append("<h3>HTTP</h3>")
-            card.extend(f"<pre>{_h(item)}</pre>" for item in http_rows)
-        if not commands and not http_rows:
-            card.append("<p class='empty'>Команд и HTTP-запросов в карточке нет.</p>")
-        card.append("</article>")
-        parts.append("".join(card))
+    for day, items in _group_by_day(rows, "started_at"):
+        parts.append(f"<h3>{_h(_day_label(day))}</h3>")
+        for row in items:
+            parts.append(_notable_card(row))
     return "".join(parts)
+
+
+def _notable_card(row: dict) -> str:
+    intent = str(row.get("primary_intent") or "")
+    heat = _heat(intent)
+    klass = f" attack-{heat}" if heat else ""
+    commands = [item for item in (row.get("commands") or []) if readable_text(item)]
+    http_rows = [item for item in (row.get("http") or []) if readable_text(item)]
+    card = [
+        f"<article class='attack{klass}'>",
+        "<header>",
+        f"<span class='tag'>{_h(intent_label(intent))}</span>",
+        f"<code>{_h(row.get('id'))}</code>",
+        "</header>",
+        "<p class='meta'>",
+        _h(row.get("started_at") or ""),
+        " · ",
+        _h(row.get("ip") or ""),
+        ", ",
+        _h(row.get("country") or "-"),
+        ", ",
+        _h(row.get("org") or "неизвестно"),
+        ", ",
+        _h(str(row.get("proto") or "")),
+        " ",
+        _h(row.get("dst_port") or ""),
+        ", ",
+        _h(reputation_line(row)),
+        "</p>",
+        f"<p>Вход: {_h(_auth_label(row.get('auth_result')))}, имя {_h(_shown(row.get('username')))}.</p>",
+        f"<p>Баннер: {_h(_shown(row.get('client_banner')))}. Трафик: {_h(_traffic(row))}.</p>",
+        f"<p>{_h(_outcome(row.get('summary')))}</p>",
+    ]
+    if commands:
+        card.append("<h3>Команды</h3>")
+        card.extend(f"<pre>{_h(item)}</pre>" for item in commands)
+    if http_rows:
+        card.append("<h3>HTTP</h3>")
+        card.extend(f"<pre>{_h(item)}</pre>" for item in http_rows)
+    if not commands and not http_rows:
+        card.append("<p class='empty'>Команд и HTTP-запросов в карточке нет.</p>")
+    card.append("</article>")
+    return "".join(card)
+
+
+def _session_cells(row: dict) -> list:
+    return [
+        row.get("started_at"),
+        row.get("ended_at") or "ещё идёт",
+        row.get("id"),
+        row.get("ip"),
+        row.get("country") or "-",
+        f"{row.get('proto') or ''} {row.get('dst_port') or ''}".strip(),
+        intent_label(row.get("primary_intent")),
+        _auth_label(row.get("auth_result")),
+        _shown(row.get("username")),
+        row.get("command_count") or 0,
+        _traffic(row),
+        _cell(row.get("client_banner"), 48),
+        _outcome(row.get("summary")),
+    ]
+
+
+def _session_block(stats: dict) -> str:
+    rows = stats.get("session_rows") or stats.get("recent") or []
+    parts = [_session_note(stats)]
+    if not rows:
+        parts.append(_htable(_SESSION_HEADERS, [], wrap="wrap-end"))
+        return "".join(parts)
+    for day, items in _group_by_day(rows, "started_at"):
+        parts.append(f"<h3>{_h(_day_label(day))}</h3>")
+        parts.append(_htable(_SESSION_HEADERS, [_session_cells(row) for row in items], wrap="wrap-end"))
+    return "".join(parts)
+
+
+def _event_block(stats: dict) -> str:
+    rows = stats.get("events") or stats.get("recent_events") or []
+    if not rows:
+        return _htable(["Время", "Сессия", "Тип", "Деталь"], [], wrap="wrap-end")
+    parts = []
+    for day, items in _group_by_day(rows, "ts"):
+        parts.append(f"<h3>{_h(_day_label(day))}</h3>")
+        parts.append(
+            _htable(
+                ["Время", "Сессия", "Тип", "Деталь"],
+                [
+                    [row.get("ts"), row.get("session_id") or "-", row.get("kind"), row.get("detail")]
+                    for row in items
+                ],
+                wrap="wrap-end",
+            )
+        )
+    return "".join(parts)
+
+
+def _md_days(stats: dict) -> list[str]:
+    days = stats.get("days") or []
+    if not days:
+        return ["пока пусто", ""]
+    lines: list[str] = []
+    note = _day_gap_note(days)
+    if note:
+        lines.extend([note, ""])
+    for row in days:
+        lines.append(f"### {_md(_day_label(row.get('day')))}")
+        lines.append("")
+        lines.append(_day_lead(row))
+        lines.append("")
+        lines.extend(
+            _md_table(
+                ["Метка", "Сессии"],
+                [[intent_label(item.get("intent")), item.get("n")] for item in row.get("top_intents") or []],
+            )
+        )
+        lines.append("")
+        lines.extend(
+            _md_table(
+                ["Протокол", "Порт", "Сессии"],
+                [
+                    [item.get("proto"), item.get("port"), item.get("n")]
+                    for item in row.get("top_ports") or []
+                ],
+            )
+        )
+        lines.append("")
+        lines.extend(
+            _md_table(
+                ["IP", "Сессии", "Страна", "Провайдер"],
+                [
+                    [item.get("ip"), item.get("n"), item.get("country"), item.get("org")]
+                    for item in row.get("top_ips") or []
+                ],
+            )
+        )
+        commands = row.get("top_commands") or []
+        if commands:
+            lines.append("")
+            lines.extend(
+                _md_table(
+                    ["Команда", "Раз"],
+                    [[item.get("command"), item.get("n")] for item in commands],
+                )
+            )
+        lines.append("")
+    return lines
+
+
+def _md_notable(stats: dict) -> list[str]:
+    notable = stats.get("notable") or []
+    if not notable:
+        return [
+            "В этом срезе нет сессий с метками скачивания, обратной оболочки, майнера, веб-шелла и закрепления.",
+            "",
+        ]
+    lines: list[str] = []
+    for day, items in _group_by_day(notable, "started_at"):
+        lines.append(f"### {_md(_day_label(day))}")
+        lines.append("")
+        for row in items:
+            lines.append(f"#### {_md(intent_label(row.get('primary_intent')))} `{_md(row.get('id'))}`")
+            lines.append("")
+            lines.append(
+                f"- {_md(row.get('started_at'))}, {_md(row.get('ip'))}, "
+                f"{_md(row.get('proto'))} {_md(row.get('dst_port'))}, {_md(reputation_line(row))}"
+            )
+            lines.append(
+                f"- Вход: {_md(_auth_label(row.get('auth_result')))}, имя {_md(_shown(row.get('username')))}"
+            )
+            lines.append(
+                f"- Баннер: {_md(_shown(row.get('client_banner')))}. Трафик: {_md(_traffic(row))}"
+            )
+            lines.append(f"- Итог: {_md(_outcome(row.get('summary')))}")
+            commands = [item for item in (row.get("commands") or []) if readable_text(item)]
+            http_rows = [item for item in (row.get("http") or []) if readable_text(item)]
+            if commands:
+                lines.append("- Команды:")
+                lines.extend(f"  - {_md(item)}" for item in commands)
+            if http_rows:
+                lines.append("- HTTP:")
+                lines.extend(f"  - {_md(item)}" for item in http_rows)
+            if not commands and not http_rows:
+                lines.append("- Команд и HTTP-запросов в карточке нет.")
+            lines.append("")
+    return lines
+
+
+def _md_session_tables(stats: dict) -> list[str]:
+    rows = stats.get("session_rows") or []
+    if not rows:
+        return _md_table(_SESSION_HEADERS, [])
+    lines: list[str] = []
+    for day, items in _group_by_day(rows, "started_at"):
+        lines.append(f"### {_md(_day_label(day))}")
+        lines.append("")
+        lines.extend(_md_table(_SESSION_HEADERS, [_session_cells(row) for row in items]))
+        lines.append("")
+    return lines
+
+
+def _md_event_tables(stats: dict) -> list[str]:
+    rows = stats.get("events") or stats.get("recent_events") or []
+    if not rows:
+        return _md_table(["Время", "Сессия", "Тип", "Деталь"], [])
+    lines: list[str] = []
+    for day, items in _group_by_day(rows, "ts"):
+        lines.append(f"### {_md(_day_label(day))}")
+        lines.append("")
+        lines.extend(
+            _md_table(
+                ["Время", "Сессия", "Тип", "Деталь"],
+                [
+                    [row.get("ts"), row.get("session_id"), row.get("kind"), row.get("detail")]
+                    for row in items
+                ],
+            )
+        )
+        lines.append("")
+    return lines
 
 
 def _session_note(stats: dict) -> str:
@@ -1388,6 +1668,46 @@ def _ip_record(row: dict) -> dict:
         "spamhaus": _plain(row.get("spamhaus")),
         "abuse_score": _as_optional_int(row.get("abuse_score")),
         "abuse_reports": _as_optional_int(row.get("abuse_reports")),
+    }
+
+
+def _day_record(row: dict) -> dict:
+    return {
+        "day": _plain(row.get("day")),
+        "sessions": _as_int(row.get("sessions")),
+        "unique_ips": _as_int(row.get("unique_ips")),
+        "bytes_in": _as_int(row.get("bytes_in")),
+        "bytes_out": _as_int(row.get("bytes_out")),
+        "open_sessions": _as_int(row.get("open_sessions")),
+        "notable": _as_int(row.get("notable")),
+        "auth_attempts": _as_int(row.get("auth_attempts")),
+        "auth_accepted": _as_int(row.get("auth_accepted")),
+        "top_intents": [
+            {"intent": _plain(item.get("intent")), "n": _as_int(item.get("n"))}
+            for item in row.get("top_intents") or []
+        ],
+        "top_ports": [
+            {
+                "proto": _plain(item.get("proto")),
+                "port": item.get("port"),
+                "n": _as_int(item.get("n")),
+            }
+            for item in row.get("top_ports") or []
+        ],
+        "top_ips": [
+            {
+                "ip": _plain(item.get("ip")),
+                "n": _as_int(item.get("n")),
+                "country": _plain(item.get("country")),
+                "org": _plain(item.get("org")),
+            }
+            for item in row.get("top_ips") or []
+        ],
+        "top_commands": _pairs(row.get("top_commands"), "command"),
+        "events": [
+            {"kind": _plain(item.get("kind")), "n": _as_int(item.get("n"))}
+            for item in row.get("events") or []
+        ],
     }
 
 

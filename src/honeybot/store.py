@@ -134,6 +134,27 @@ def _like_pattern(text: str) -> str:
     return f"%{cleaned}%"
 
 
+def _take_top(rows, limit: int, tie: str) -> dict[str, list[dict]]:
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        item = dict(row)
+        day = item.pop("day", "")
+        grouped.setdefault(day, []).append(item)
+    ranked: dict[str, list[dict]] = {}
+    for day, items in grouped.items():
+        items.sort(key=lambda row: (-int(row.get("n") or 0), str(row.get(tie) or "")))
+        ranked[day] = items[:limit]
+    return ranked
+
+
+def _and_days(where: str, params: list, days: list[str], column: str) -> tuple[str, list]:
+    marks = ",".join("?" for _ in days)
+    clause = f"{column} IN ({marks})"
+    if where:
+        return f"{where} AND {clause}", [*params, *days]
+    return f" WHERE {clause}", list(days)
+
+
 def _bucket_width(since: str) -> int:
     """13 символов ISO - час, 10 - день. Узкое окно рисуется по часам."""
     if not since:
@@ -1181,6 +1202,146 @@ class Store:
             params,
         ).fetchall()
         data["top_statuses"] = [dict(row) for row in statuses]
+        data["days"] = self._days(since, intent)
+
+    def _days(self, since: str, intent: str) -> list[dict]:
+        """Срез по календарным дням UTC. Секреты попыток входа не выбираются."""
+        assert self._conn is not None
+        where, params = self._where(since, intent)
+        names = ",".join(f"'{name}'" for name in _NOTABLE)
+        totals = self._conn.execute(
+            f"""
+            SELECT substr(s.started_at, 1, 10) AS day,
+                   COUNT(*) AS sessions,
+                   COUNT(DISTINCT s.ip) AS unique_ips,
+                   COALESCE(SUM(s.bytes_in), 0) AS bytes_in,
+                   COALESCE(SUM(s.bytes_out), 0) AS bytes_out,
+                   SUM(CASE WHEN s.ended_at IS NULL THEN 1 ELSE 0 END) AS open_sessions,
+                   SUM(CASE WHEN s.primary_intent IN ({names}) THEN 1 ELSE 0 END) AS notable
+            FROM sessions s
+            {where}
+            GROUP BY day
+            ORDER BY day DESC
+            LIMIT 48
+            """,
+            params,
+        ).fetchall()
+        wanted = [row["day"] for row in totals if row["day"]]
+        if not wanted:
+            return []
+        scoped, scoped_params = _and_days(where, params, wanted, "substr(s.started_at, 1, 10)")
+        intents = self._conn.execute(
+            f"""
+            SELECT substr(s.started_at, 1, 10) AS day,
+                   COALESCE(s.primary_intent, '') AS intent,
+                   COUNT(*) AS n
+            FROM sessions s
+            {scoped}
+            GROUP BY day, intent
+            """,
+            scoped_params,
+        ).fetchall()
+        ports = self._conn.execute(
+            f"""
+            SELECT substr(s.started_at, 1, 10) AS day,
+                   s.proto AS proto,
+                   s.dst_port AS port,
+                   COUNT(*) AS n
+            FROM sessions s
+            {scoped}
+            GROUP BY day, s.proto, s.dst_port
+            """,
+            scoped_params,
+        ).fetchall()
+        ips = self._conn.execute(
+            f"""
+            SELECT substr(s.started_at, 1, 10) AS day,
+                   s.ip AS ip,
+                   COUNT(*) AS n,
+                   COALESCE(i.country, '') AS country,
+                   COALESCE(i.org, '') AS org
+            FROM sessions s
+            LEFT JOIN ip_info i ON i.ip = s.ip
+            {scoped}
+            GROUP BY day, s.ip
+            """,
+            scoped_params,
+        ).fetchall()
+        command_where, command_params = self._where(
+            since,
+            intent,
+            ["c.normalized IS NOT NULL", "c.normalized != ''"],
+        )
+        command_where, command_params = _and_days(
+            command_where, command_params, wanted, "substr(s.started_at, 1, 10)"
+        )
+        commands = self._conn.execute(
+            f"""
+            SELECT substr(s.started_at, 1, 10) AS day,
+                   c.normalized AS command,
+                   COUNT(*) AS n
+            FROM commands c
+            JOIN sessions s ON s.id = c.session_id
+            {command_where}
+            GROUP BY day, command
+            """,
+            command_params,
+        ).fetchall()
+        auth_rows = self._conn.execute(
+            f"""
+            SELECT substr(s.started_at, 1, 10) AS day,
+                   COUNT(*) AS attempts,
+                   COALESCE(SUM(CASE WHEN a.fake_accepted != 0 THEN 1 ELSE 0 END), 0) AS accepted
+            FROM auth_attempts a
+            JOIN sessions s ON s.id = a.session_id
+            {scoped}
+            GROUP BY day
+            """,
+            scoped_params,
+        ).fetchall()
+        event_where, event_params = _and_days("", [], wanted, "substr(ts, 1, 10)")
+        if since:
+            event_where += " AND ts >= ?"
+            event_params = [*event_params, since]
+        event_rows = self._conn.execute(
+            f"""
+            SELECT substr(ts, 1, 10) AS day, kind, COUNT(*) AS n
+            FROM events
+            {event_where}
+            GROUP BY day, kind
+            """,
+            event_params,
+        ).fetchall()
+        readable_commands = [row for row in commands if readable_text(row["command"])]
+        intent_map = _take_top(intents, 5, "intent")
+        port_map = _take_top(ports, 5, "proto")
+        ip_map = _take_top(ips, 5, "ip")
+        command_map = _take_top(readable_commands, 3, "command")
+        auth_map = {row["day"]: dict(row) for row in auth_rows}
+        event_map = _take_top(event_rows, 8, "kind")
+        days = []
+        for row in totals:
+            day = row["day"]
+            auth = auth_map.get(day) or {}
+            days.append(
+                {
+                    "day": day,
+                    "sessions": int(row["sessions"] or 0),
+                    "unique_ips": int(row["unique_ips"] or 0),
+                    "bytes_in": int(row["bytes_in"] or 0),
+                    "bytes_out": int(row["bytes_out"] or 0),
+                    "open_sessions": int(row["open_sessions"] or 0),
+                    "notable": int(row["notable"] or 0),
+                    "auth_attempts": int(auth.get("attempts") or 0),
+                    "auth_accepted": int(auth.get("accepted") or 0),
+                    "top_intents": intent_map.get(day) or [],
+                    "top_ports": port_map.get(day) or [],
+                    "top_ips": ip_map.get(day) or [],
+                    "top_commands": command_map.get(day) or [],
+                    "events": event_map.get(day) or [],
+                }
+            )
+        return days
 
     def _grouped_lines(
         self,
